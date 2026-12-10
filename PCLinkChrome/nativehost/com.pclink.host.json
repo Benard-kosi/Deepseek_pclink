@@ -1,0 +1,7 @@
+{
+  "name": "com.pclink.host",
+  "description": "PC Link native host (runs !EXEC/!FILE/!PHONE for the Gemini extension)",
+  "path": "C:\\Users\\Espada\\Documents\\Deepseek_pclink\\PCLinkChrome\\nativehost\\pclink_host.bat",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://pncdpjakigdfndiiicbbijlfgmaenkoe/"]
+}

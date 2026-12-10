@@ -18,7 +18,8 @@ let config = {
   autoAllow: false, showSkipped: false, autoReturnToChat: false,
   allowlist: ["echo","dir","type","whoami","ver","hostname","cd","vol","where","ffmpeg"],
   trustedFolders: [BASE_DIR],
-  phoneBridgeDir: "C:\\Users\\Espada\\Documents\\phone-bridge"
+  phoneBridgeDir: "C:\\Users\\Espada\\Documents\\phone-bridge",
+  claudeAuto: []
 };
 if (fs.existsSync(CONFIG_FILE)) {
   try {
@@ -29,6 +30,13 @@ if (fs.existsSync(CONFIG_FILE)) {
 }
 
 let mainWindow, settingsWindow;
+let currentPartition = null;   // null = default session = Account 1 (DeepSeek only)
+let currentAccount = 1;
+let currentModel = 'deepseek';
+const MODELS = {
+  deepseek: { label: 'DeepSeek', url: 'https://chat.deepseek.com' },
+  gemini:   { label: 'Gemini',   url: 'https://gemini.google.com/app' },
+};
 
 // ---------- path confinement ----------
 function guardPaths() {
@@ -102,11 +110,16 @@ function resolveTarget(target) {
 
 // ---------- window / menu / settings (unchanged from DeepApp) ----------
 function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1200, height: 900, title: "PC Link",
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false }
-  });
-  mainWindow.loadURL('https://chat.deepseek.com');
+  const m = MODELS[currentModel] || MODELS.deepseek;
+  const wp = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false };
+  // DeepSeek keeps the per-account partitions; every other model gets its own persistent login.
+  let partition = (currentModel === 'deepseek') ? currentPartition : ('persist:model-' + currentModel);
+  if (partition) wp.partition = partition;
+  const title = (currentModel === 'deepseek')
+    ? "PC Link \u2014 DeepSeek (Account " + currentAccount + ")"
+    : "PC Link \u2014 " + m.label;
+  mainWindow = new BrowserWindow({ width: 1200, height: 900, title, webPreferences: wp });
+  mainWindow.loadURL(m.url);
   mainWindow.webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36');
   buildMenu();
 }
@@ -120,9 +133,36 @@ function openSettings() {
   settingsWindow.webContents.on('did-finish-load', () => settingsWindow.webContents.send('load-settings', config));
   settingsWindow.on('closed', () => { settingsWindow = null; });
 }
+function switchAccount(n) {
+  currentModel = 'deepseek';                    // accounts are a DeepSeek concept
+  currentAccount = n;
+  currentPartition = (n === 1) ? null : ('persist:deepseek-acct' + n);
+  const old = mainWindow;
+  createWindow();                               // new window with the chosen partition
+  if (old && !old.isDestroyed()) old.close();   // close the previous one (new one already exists)
+}
+function switchModel(key) {
+  if (!MODELS[key]) return;
+  currentModel = key;
+  if (key !== 'deepseek') { currentAccount = 1; currentPartition = null; }
+  const old = mainWindow;
+  createWindow();
+  if (old && !old.isDestroyed()) old.close();
+}
+
 function buildMenu() {
   const template = [
     { label: 'File', submenu: [{ label: 'Settings', click: openSettings }, { type: 'separator' }, { role: 'quit' }] },
+    { label: 'Model', submenu: [
+        { label: 'DeepSeek', type: 'radio', checked: currentModel === 'deepseek', click: () => switchModel('deepseek') },
+        { label: 'Gemini', type: 'radio', checked: currentModel === 'gemini', click: () => switchModel('gemini') }
+      ] },
+    { label: 'Account', submenu: [
+        { label: 'Account 1 (default login)', click: () => switchAccount(1) },
+        { label: 'Account 2', click: () => switchAccount(2) },
+        { label: 'Account 3', click: () => switchAccount(3) },
+        { label: 'Account 4', click: () => switchAccount(4) }
+      ] },
     { label: 'View', submenu: [{ role: 'reload' }, { role: 'toggleDevTools' }] },
     { label: 'Help', submenu: [{ label: 'About PC Link', click: () => dialog.showMessageBox(mainWindow, { type: 'info', title: 'About', message: 'PC Link v1.0' }) }] }
   ];
@@ -132,6 +172,7 @@ function buildMenu() {
 ipcMain.on('save-settings', (event, newConfig) => {
   config = { ...config, ...newConfig };
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
+  reseedClaudeAuto();
 });
 ipcMain.on('add-folder', async (event) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(settingsWindow, { properties: ['openDirectory'] });
@@ -337,5 +378,113 @@ async function tgPoll() {
   setTimeout(tgPoll, 1000);
 }
 
-app.whenReady().then(() => { createWindow(); tgPoll(); });
+
+// ---------- Claude Auto: watch a local file, post into a Claude chat when it changes & matches ----------
+let claudeWin = null;
+const caState = {};        // ruleId -> last seen mtimeMs (baseline so we never fire on load/save)
+let caLoginWarned = false;
+
+function caInjection(message) {
+  const msg = JSON.stringify(String(message));
+  return "(async () => {" +
+    "const msg = " + msg + ";" +
+    "const sleep = ms => new Promise(r => setTimeout(r, ms));" +
+    "const box = () => document.querySelector('div.ProseMirror[contenteditable=\"true\"]') || document.querySelector('[contenteditable=\"true\"]') || document.querySelector('textarea');" +
+    "let el = null; for (let i=0;i<60;i++){ el = box(); if (el) break; await sleep(500); }" +
+    "if (!el) return 'NO_COMPOSER';" +
+    "el.focus();" +
+    "if (el.tagName === 'TEXTAREA') {" +
+      "const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set; setter.call(el, msg);" +
+      "el.dispatchEvent(new Event('input',{bubbles:true}));" +
+    "} else {" +
+      "try { document.execCommand('selectAll', false, null); } catch(e){}" +
+      "let ok=false; try { ok = document.execCommand('insertText', false, msg); } catch(e){}" +
+      "if (!ok) { el.textContent = msg; el.dispatchEvent(new InputEvent('input',{bubbles:true,cancelable:true,inputType:'insertText',data:msg})); }" +
+    "}" +
+    "await sleep(450);" +
+    "let btn = document.querySelector('button[aria-label=\"Send message\"]') || document.querySelector('button[aria-label*=\"Send\" i]') || Array.from(document.querySelectorAll('button')).find(b=>/send/i.test(b.getAttribute('aria-label')||''));" +
+    "if (btn && !btn.disabled) { btn.click(); return 'SENT_BUTTON'; }" +
+    "const o={bubbles:true,cancelable:true,key:'Enter',code:'Enter',keyCode:13,which:13};" +
+    "el.dispatchEvent(new KeyboardEvent('keydown',o)); el.dispatchEvent(new KeyboardEvent('keyup',o));" +
+    "return 'SENT_ENTER';" +
+  "})();";
+}
+
+function openClaudeAndSend(chatUrl, message) {
+  if (!chatUrl) return;
+  if (!claudeWin || claudeWin.isDestroyed()) {
+    claudeWin = new BrowserWindow({
+      width: 1100, height: 860, title: 'Claude Auto',
+      webPreferences: { partition: 'persist:claude-auto', contextIsolation: true, nodeIntegration: false }
+    });
+    claudeWin.on('closed', () => { claudeWin = null; });
+  }
+  claudeWin.show(); claudeWin.focus();
+  claudeWin.webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36');
+  claudeWin.loadURL(chatUrl);
+  claudeWin.webContents.once('did-finish-load', () => {
+    claudeWin.webContents.executeJavaScript(caInjection(message), true)
+      .then(r => {
+        console.log('[ClaudeAuto] send result:', r);
+        if (r === 'NO_COMPOSER' && !caLoginWarned) {
+          caLoginWarned = true;
+          try { dialog.showMessageBox(claudeWin, { type:'info', title:'Claude Auto', message:'Could not find the Claude message box.', detail:'If you are not signed in to Claude in this window, please sign in now. The message will send on the next trigger (or press Test again).' }); } catch(e){}
+        } else if (r && r.indexOf('SENT') === 0) { caLoginWarned = false; }
+      })
+      .catch(e => console.log('[ClaudeAuto] inject error:', e && e.message));
+  });
+}
+
+function caMtime(p){ try { return fs.statSync(p).mtimeMs; } catch(e){ return 0; } }
+function caRead(p){ try { return fs.readFileSync(p,'utf8'); } catch(e){ return null; } }
+
+function reseedClaudeAuto(){
+  for (const r of (config.claudeAuto || [])) { if (r && r.id) caState[r.id] = caMtime(r.filePath); }
+}
+
+function startClaudeAutoWatcher(){
+  reseedClaudeAuto();
+  setInterval(() => {
+    for (const r of (config.claudeAuto || [])) {
+      if (!r || !r.enabled || !r.filePath || !r.chatUrl) continue;
+      const m = caMtime(r.filePath);
+      const prev = caState[r.id];
+      if (prev === undefined) { caState[r.id] = m; continue; }   // first sight -> baseline, don't fire
+      if (m === prev) continue;                                   // not edited since last check
+      caState[r.id] = m;                                          // consume this edit (fire at most once per edit)
+      if (!m) continue;                                           // file missing/unreadable
+      const txt = caRead(r.filePath);
+      if (txt == null) continue;
+      const needle = String(r.contains || '');
+      if (needle && txt.toLowerCase().includes(needle.toLowerCase())) {
+        console.log('[ClaudeAuto] rule fired:', r.id, '->', r.chatUrl);
+        openClaudeAndSend(r.chatUrl, r.message || 'done');
+      }
+    }
+  }, 3000);
+}
+
+// IPC for the Settings rules UI (mirror of the folders UI: writes config + echoes the list back)
+ipcMain.on('claude-auto-add', (event, rule) => {
+  if (!rule || !rule.chatUrl || !rule.filePath) return;
+  if (!config.claudeAuto) config.claudeAuto = [];
+  rule.id = 'ca' + Date.now() + Math.random().toString(36).slice(2,7);
+  rule.enabled = (rule.enabled !== false);
+  config.claudeAuto.push(rule);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
+  caState[rule.id] = caMtime(rule.filePath);   // baseline so it only fires on the NEXT edit
+  if (settingsWindow) settingsWindow.webContents.send('claude-auto-updated', config.claudeAuto);
+});
+ipcMain.on('claude-auto-remove', (event, id) => {
+  config.claudeAuto = (config.claudeAuto || []).filter(r => r.id !== id);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf8');
+  if (settingsWindow) settingsWindow.webContents.send('claude-auto-updated', config.claudeAuto);
+});
+ipcMain.on('claude-auto-fire', (event, id) => {
+  const r = (config.claudeAuto || []).find(x => x.id === id);
+  if (r) openClaudeAndSend(r.chatUrl, r.message || 'done');
+});
+
+
+app.whenReady().then(() => { createWindow(); tgPoll(); startClaudeAutoWatcher(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

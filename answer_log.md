@@ -1,0 +1,1 @@
+: gender= male, dob= 1995-05-15, location= Toronto, postal_code= M2H 1C2, role= senior/decision-maker, company_size= 500-999, interests= streaming, travel (Japan), q13_travel= I_would_love_to_visit_Japan_to_explore_Tokyo_and_Kyoto_try_local_cuisine_like_ramen_and_sushi_and_visit_historic_temples_and_scenic_gardens.

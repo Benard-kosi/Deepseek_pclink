@@ -32,3 +32,6 @@ logs/
 # --- OS ---
 .DS_Store
 Thumbs.db
+
+# PC Link remote control (transient)
+PCLinkChrome/nativehost/remote_cmd.json

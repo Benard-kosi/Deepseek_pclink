@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "PC Link (Gemini)",
+  "version": "1.0.0",
+  "description": "Lets Gemini run !EXEC / !FILE / !PHONE commands on this PC + Android phone via a local native host.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyyXNywBA6BnEsE3udvEjP9B0noZ2Di2i1fcvw860j72bWyJSXzwaOzp99YgoUPDvgCcLglUJjNFOuQKtK47XKztP7kzd3b7win6TmJAEzda6HCJraPylCvNyj/MRTGtNILZ2JdzEQBuyUbZRZD5Ls0PQmah2PKtINssIzwTJelUowDrVBMOaavwLTuh7OzE5is/YVO+5RtWkBsAhFH3Ec3LlPyBdGir6Z+GPdRR6V7NVUMPSNCgIvoRZ2xKeNxG04W+63C8PbKgpb6QxtR1YO97wWUwCkGnE6kQqfNpMc5sffHLh0GAhRW13wsy/yGniBvgPBrv80q/uVqTVSCjxAwIDAQAB",
+  "permissions": ["nativeMessaging"],
+  "host_permissions": ["https://gemini.google.com/*"],
+  "action": { "default_popup": "popup.html", "default_title": "PC Link settings" },
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://gemini.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -18,7 +18,7 @@
     .folder-list { max-height: 150px; overflow-y: auto; background: #2d2d2d; padding: 10px; border-radius: 4px; margin-bottom: 10px; font-size: 12px; }
     .folder-item { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid #444; }
     #status { color: #4caf50; display: none; font-weight: bold; margin-top: 15px; }
-    .reminder-text { height: 75px !important; resize: none; cursor: text; }
+    .reminder-text { height: 220px !important; resize: none; cursor: text; }
   </style>
 </head>
 <body>
@@ -41,7 +41,14 @@
 
   <h3>New Chat Reminder</h3>
   <p style="font-size: 12px; color: #aaa; margin-top: 0;">Copy this and paste it into a new chat to wake the AI up:</p>
-  <textarea id="reminderText" readonly class="reminder-text">Please type !ENV on a new line to see your environment and connect to my PC.</textarea>
+  <textarea id="reminderText" readonly class="reminder-text">I built a tool that lets you run commands on my PC and Android phone by writing them as plain text. My local app reads your replies and runs any line starting with !EXEC, !FILE, !PHONE, or !ENV, then pastes the output back to you. You are only writing text — you do not connect to or access anything yourself.
+
+RULES:
+- A line starting with ! RUNS immediately. Only use the leading ! when you actually want the command to execute.
+- To SUGGEST or show a command WITHOUT running it, drop the ! (write EXEC hostname, PHONE ui, etc.) or describe it in words. A command in a “next steps” list WILL run if it starts with !.
+- A line starting with ! runs even inside a code block or backticks — fences do NOT hold a command back. The leading ! is the only thing that matters: keep it to run, drop it to show.
+
+To begin, type !ENV on its own line.</textarea>
   <button class="copy-btn" id="copyBtn" onclick="copyReminder()">Copy Reminder</button>
 
   <script>
